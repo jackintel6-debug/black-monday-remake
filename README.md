@@ -20,4 +20,4 @@ Rebuild the 1998 *Black Monday* hot-seat market game as a modern 2D game. The se
 
 ## Project status
 
-Godot 4.8 is available and the project lives in `GoDot/black-monday`. Product direction is recorded in `PRODUCT_BRIEF.md`. The prototype includes setup, source-inspired trade/market flow, events, trading, event history, standings, quick save/resume, and an in-game rules dialog. It has not yet been opened or reviewed in a running Godot window. No original files have been modified. The two legacy Word files were inspected read-only; see the redevelopment plan for findings.
+Godot 4.8 is available and the project lives in `GoDot/black-monday`. Product direction is recorded in `PRODUCT_BRIEF.md`. The prototype includes setup, source-inspired trade/market flow, events, trading, event history, standings, quick save/resume, an in-game rules dialog, explicit hot-seat handoff, and original vector branding. It has not yet been opened or reviewed in a running Godot window. No original files have been modified. The two legacy Word files were inspected read-only; see the redevelopment plan for findings.

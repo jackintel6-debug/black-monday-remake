@@ -42,7 +42,7 @@ Make a modern, approachable version of the original *Black Monday* local multipl
 
 **Exit:** Players can explain current market prices, the latest event, whose turn it is, and how to trade without relying on a separate help document.
 
-**Status:** A procedural placeholder UI is in `GoDot/black-monday/scripts/main.gd` with `main.tscn` as the entry scene. It includes setup, the market board, player trading, roll events, event history, and standings. The visual and interaction pass has not yet been reviewed in a running Godot window.
+**Status:** The scene includes setup, a market board with prices and active-player holdings, player trading, event history, standings, and a pass-device handoff between private trade turns. Original vector branding is in `GoDot/black-monday/assets/brand/ticker_mark.svg`. The screen has not been reviewed in a running Godot window.
 
 ## Stage 4 — Complete local game
 
@@ -52,7 +52,7 @@ Make a modern, approachable version of the original *Black Monday* local multipl
 
 **Exit:** A match can be started, played, saved, resumed, completed, and reviewed from final standings.
 
-**Status:** Added a versioned JSON save snapshot containing prices, players, portfolios, current phase and active player, roll/trade progress, event history, and random-generator state. The game screen has quick Save/Load controls and an in-game rules dialog. Save/resume paths have not yet been exercised in a running build.
+**Status:** Added a versioned JSON save snapshot containing prices, players, portfolios, current phase and active player, roll/trade progress, event history, and random-generator state. The game screen has quick Save/Load controls, setup-screen resume, and an in-game rules dialog. Save/resume paths have not yet been exercised in a running build.
 
 ## Stage 5 — Art, audio, accessibility, and polish
 
@@ -61,6 +61,8 @@ Make a modern, approachable version of the original *Black Monday* local multipl
 **Deliverable:** Polished release candidate.
 
 **Exit:** All core information remains clear with sound off, reduced motion enabled, or color perception differences; animation does not obscure market state.
+
+**Status:** Began the art/UX pass with an original vector market mark and share counts visible beside prices. Audio, animation, display scaling, and a full accessibility pass remain open; source audio/video is not assumed reusable.
 
 ## Stage 6 — Validation and release
 

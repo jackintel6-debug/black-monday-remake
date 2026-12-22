@@ -23,6 +23,7 @@ var selected_asset: String = "Gold"
 var trade_quantity: int = 1
 var notice: String = ""
 var rules_dialog: AcceptDialog
+var handoff_pending: bool = false
 
 
 func _ready() -> void:
@@ -34,14 +35,22 @@ func _ready() -> void:
 
 
 func _build_setup() -> void:
+	game = null
+	handoff_pending = false
 	_clear()
 	var page := _page()
+	var brand_row := HBoxContainer.new()
+	brand_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	brand_row.add_theme_constant_override("separation", 14)
+	page.add_child(brand_row)
+	brand_row.add_child(_brand_mark(62))
+	var brand_copy := VBoxContainer.new()
+	brand_copy.add_theme_constant_override("separation", 2)
+	brand_row.add_child(brand_copy)
 	var title := _label("BLACK MONDAY", 34, TEXT)
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	page.add_child(title)
+	brand_copy.add_child(title)
 	var subtitle := _label("THE MARKET MOVES. MAKE YOUR CALL.", 13, GOLD)
-	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	page.add_child(subtitle)
+	brand_copy.add_child(subtitle)
 	page.add_child(_spacer(24))
 	var card := _card(page)
 	var settings := VBoxContainer.new()
@@ -63,6 +72,10 @@ func _build_setup() -> void:
 	var start_button := _button("START MATCH", GREEN)
 	start_button.pressed.connect(_start_match)
 	page.add_child(start_button)
+	if FileAccess.file_exists(SAVE_PATH):
+		var resume_button := _button("RESUME SAVED MATCH", PANEL_HI)
+		resume_button.pressed.connect(_load_match)
+		page.add_child(resume_button)
 	page.add_child(_label("Pass and play on one screen · prices move in fixed cents", 12, MUTED))
 
 
@@ -70,7 +83,8 @@ func _refresh_name_fields(_value: float) -> void:
 	var previous: Array[String] = []
 	for field in name_fields:
 		previous.append(field.text)
-		field.queue_free()
+	for child in names_box.get_children():
+		child.queue_free()
 	name_fields.clear()
 	var count: int = int(setup_count.value)
 	for index in range(count):
@@ -100,10 +114,14 @@ func _start_match() -> void:
 
 
 func _build_game() -> void:
+	if handoff_pending:
+		_build_handoff()
+		return
 	_clear()
 	var page := _page()
 	var header := HBoxContainer.new()
 	page.add_child(header)
+	header.add_child(_brand_mark(44))
 	var title := _label("BLACK MONDAY", 27, TEXT)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(title)
@@ -207,6 +225,32 @@ func _build_game() -> void:
 	_update_game_view()
 
 
+func _build_handoff() -> void:
+	_clear()
+	var page := _page()
+	var title := _label("PASS THE MARKET", 32, GOLD)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	page.add_child(title)
+	page.add_child(_spacer(42))
+	var next_player: String = str(game.players[game.active_player]["name"])
+	var prompt := _label("Pass the device to %s" % next_player, 24, TEXT)
+	prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	page.add_child(prompt)
+	var detail := _label("Press ready when %s is at the screen." % next_player, 14, MUTED)
+	detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	page.add_child(detail)
+	page.add_child(_spacer(32))
+	var ready_button := _button("READY TO TRADE", GREEN)
+	ready_button.pressed.connect(func():
+		handoff_pending = false
+		_build_game()
+	)
+	page.add_child(ready_button)
+	var help_button := _button("RULES", PANEL_HI)
+	help_button.pressed.connect(func(): rules_dialog.popup_centered())
+	page.add_child(help_button)
+
+
 func _update_game_view() -> void:
 	if game == null:
 		return
@@ -238,7 +282,8 @@ func _update_game_view() -> void:
 	for asset in MarketRules.ASSETS:
 		var asset_button := _find_named("Asset_" + asset) as Button
 		var price: int = int(game.prices[asset])
-		asset_button.text = "  %s   %s" % [asset, _money(price)]
+		var held: int = int(game.players[game.active_player]["shares"].get(asset, 0))
+		asset_button.text = "  %s   %s   ·   %d shares" % [asset, _money(price), held]
 		asset_button.modulate = GOLD if asset == selected_asset else TEXT
 		asset_button.tooltip_text = "Select %s; current price %s" % [asset, _money(price)]
 	buy_button.visible = in_trade
@@ -277,14 +322,19 @@ func _sell_selected() -> void:
 
 
 func _finish_trade_turn() -> void:
+	var previous_player: int = game.active_player
 	var result: Dictionary = game.finish_trade_turn()
 	notice = str(result.get("message", ""))
+	if game.phase == "trading" and game.active_player != previous_player:
+		handoff_pending = true
 	_build_game()
 
 
 func _roll_market() -> void:
 	var result: Dictionary = game.roll_market_event()
 	notice = str(result.get("message", "Market event failed."))
+	if game.phase == "trading":
+		handoff_pending = true
 	_build_game()
 
 
@@ -305,29 +355,35 @@ func _save_match() -> void:
 
 func _load_match() -> void:
 	if not FileAccess.file_exists(SAVE_PATH):
-		notice = "No saved match was found."
-		_update_game_view()
+		_show_load_error("No saved match was found.")
 		return
 	var file := FileAccess.open(SAVE_PATH, FileAccess.READ)
 	if file == null:
-		notice = "Could not read save file (error %d)." % FileAccess.get_open_error()
-		_update_game_view()
+		_show_load_error("Could not read save file (error %d)." % FileAccess.get_open_error())
 		return
 	var parsed: Variant = JSON.parse_string(file.get_as_text())
 	file.close()
 	if not parsed is Dictionary:
-		notice = "The save file is unreadable."
-		_update_game_view()
+		_show_load_error("The save file is unreadable.")
 		return
 	var restored: MatchState = MatchStateType.new()
 	var result: Dictionary = restored.restore_save_data(parsed)
 	if not bool(result.get("ok", false)):
-		notice = str(result.get("message", "The save file is invalid."))
-		_update_game_view()
+		_show_load_error(str(result.get("message", "The save file is invalid.")))
 		return
 	game = restored
+	handoff_pending = game.phase == "trading"
 	notice = "Match resumed."
 	_build_game()
+
+
+func _show_load_error(message: String) -> void:
+	notice = message
+	if game == null:
+		_build_setup()
+		setup_notice.text = notice
+	else:
+		_update_game_view()
 
 
 func _find_named(target_name: String) -> Node:
@@ -385,6 +441,16 @@ func _button(caption: String, color: Color) -> Button:
 	button.add_theme_stylebox_override("hover", _style(color.darkened(0.35), 8))
 	button.add_theme_stylebox_override("pressed", _style(color.darkened(0.5), 8))
 	return button
+
+
+func _brand_mark(size: float) -> TextureRect:
+	var mark := TextureRect.new()
+	mark.texture = load("res://assets/brand/ticker_mark.svg")
+	mark.custom_minimum_size = Vector2(size, size)
+	mark.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	mark.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	mark.tooltip_text = "Black Monday market mark"
+	return mark
 
 
 func _label(caption: String, font_size: int, color: Color) -> Label:
