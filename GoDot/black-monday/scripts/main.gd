@@ -1,6 +1,7 @@
 extends Control
 
 const MatchStateType = preload("res://scripts/match_state.gd")
+const MarketChartType = preload("res://scripts/market_chart.gd")
 const SAVE_PATH: String = "user://black_monday_save.json"
 
 const BG: Color = Color("101820")
@@ -24,12 +25,15 @@ var trade_quantity: int = 1
 var notice: String = ""
 var rules_dialog: AcceptDialog
 var handoff_pending: bool = false
+var market_chart: MarketChart
+var narrow_layout_active: bool = false
 
 
 func _ready() -> void:
+	get_window().size_changed.connect(_on_window_size_changed)
 	rules_dialog = AcceptDialog.new()
 	rules_dialog.title = "HOW TO PLAY"
-	rules_dialog.dialog_text = "Each trading window lets every player buy or sell whole shares at current prices. After everyone trades, each player takes the configured number of market rolls.\n\nA market roll selects an asset, a fixed move of 5, 10, 15, 20, or 25 cents, and Up, Down, or Dividend. Dividends pay that amount per share when the asset is priced at $1.00 or more.\n\nAt $2.00 or above, shares double and the price resets to $1.00. At $0.00 or below, shares are lost and the price resets to $1.00. The final market batch happens after the last trading window. Highest net worth wins."
+	rules_dialog.dialog_text = "Each trading window lets every player buy or sell whole shares at current prices.\nAfter everyone trades, each player takes the configured number of market rolls.\n\nA market roll selects an asset, a fixed move of 5, 10, 15, 20, or 25 cents,\nand Up, Down, or Dividend. Dividends pay that amount per share when the asset\nis priced at $1.00 or more.\n\nAt $2.00 or above, shares double and the price resets to $1.00. At $0.00 or\nbelow, shares are lost and the price resets to $1.00. The final market batch\nhappens after the last trading window. Highest net worth wins."
 	add_child(rules_dialog)
 	_build_setup()
 
@@ -62,6 +66,7 @@ func _build_setup() -> void:
 	setup_windows = _spin_row(settings, "Trading windows", 1, 50, 8)
 	setup_count.value_changed.connect(_refresh_name_fields)
 	page.add_child(_label("PLAYER NAMES", 12, MUTED))
+	name_fields.clear()
 	names_box = VBoxContainer.new()
 	names_box.add_theme_constant_override("separation", 8)
 	page.add_child(names_box)
@@ -119,7 +124,7 @@ func _build_game() -> void:
 		return
 	_clear()
 	var page := _page()
-	var header := HBoxContainer.new()
+	var header := HFlowContainer.new()
 	page.add_child(header)
 	header.add_child(_brand_mark(44))
 	var title := _label("BLACK MONDAY", 27, TEXT)
@@ -142,7 +147,13 @@ func _build_game() -> void:
 	menu_button.pressed.connect(_build_setup)
 	header.add_child(menu_button)
 
-	var columns := HBoxContainer.new()
+	var narrow_layout: bool = _should_stack_layout()
+	narrow_layout_active = narrow_layout
+	var columns: BoxContainer
+	if narrow_layout:
+		columns = VBoxContainer.new()
+	else:
+		columns = HBoxContainer.new()
 	columns.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	columns.add_theme_constant_override("separation", 16)
 	page.add_child(columns)
@@ -214,14 +225,40 @@ func _build_game() -> void:
 	action_content.add_child(standings)
 
 	var history_panel := _panel(page)
-	history_panel.custom_minimum_size.y = 125
-	var history := RichTextLabel.new()
-	history.name = "HistoryText"
-	history.bbcode_enabled = false
-	history.scroll_following = true
-	history.fit_content = false
-	history.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	history_panel.add_child(history)
+	history_panel.custom_minimum_size.y = 320 if narrow_layout else 174
+	var history_content := VBoxContainer.new()
+	history_content.add_theme_constant_override("separation", 4)
+	history_panel.add_child(history_content)
+	history_content.add_child(_label("PRICE HISTORY · EACH ASSET SCALED TO ITS OWN RANGE", 11, MUTED))
+	var history_body: BoxContainer
+	if narrow_layout:
+		history_body = VBoxContainer.new()
+	else:
+		history_body = HBoxContainer.new()
+	history_body.add_theme_constant_override("separation", 12)
+	history_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	history_content.add_child(history_body)
+	market_chart = MarketChartType.new()
+	market_chart.name = "MarketChart"
+	market_chart.custom_minimum_size.y = 140
+	market_chart.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	market_chart.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	history_body.add_child(market_chart)
+	var event_log_column := VBoxContainer.new()
+	if not narrow_layout:
+		event_log_column.custom_minimum_size.x = 260
+	event_log_column.custom_minimum_size.y = 116 if narrow_layout else 0
+	event_log_column.add_theme_constant_override("separation", 4)
+	history_body.add_child(event_log_column)
+	event_log_column.add_child(_label("RECENT EVENTS", 10, MUTED))
+	var history_text := RichTextLabel.new()
+	history_text.name = "HistoryText"
+	history_text.bbcode_enabled = false
+	history_text.scroll_following = true
+	history_text.fit_content = false
+	history_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	history_text.add_theme_font_size_override("normal_font_size", 11)
+	event_log_column.add_child(history_text)
 	_update_game_view()
 
 
@@ -283,7 +320,8 @@ func _update_game_view() -> void:
 		var asset_button := _find_named("Asset_" + asset) as Button
 		var price: int = int(game.prices[asset])
 		var held: int = int(game.players[game.active_player]["shares"].get(asset, 0))
-		asset_button.text = "  %s   %s   ·   %d shares" % [asset, _money(price), held]
+		var selection_marker: String = "▶ " if asset == selected_asset else "  "
+		asset_button.text = "%s%s   %s   ·   %d shares" % [selection_marker, asset, _money(price), held]
 		asset_button.modulate = GOLD if asset == selected_asset else TEXT
 		asset_button.tooltip_text = "Select %s; current price %s" % [asset, _money(price)]
 	buy_button.visible = in_trade
@@ -298,9 +336,11 @@ func _update_game_view() -> void:
 		var entry: Dictionary = game.standings()[place]
 		standings_lines.append("%d. %s   %s" % [place + 1, entry["name"], _money(int(entry["net_worth_cents"]))])
 	standings_text.text = "\n".join(standings_lines)
+	market_chart.set_event_history(game.event_history)
 	var history_lines: PackedStringArray = []
-	for entry in game.event_history:
-		history_lines.append(str(entry["message"]))
+	var first_visible_event: int = maxi(0, game.event_history.size() - 8)
+	for index in range(game.event_history.size() - 1, first_visible_event - 1, -1):
+		history_lines.append(str(game.event_history[index]["message"]))
 	history_text.text = "\n".join(history_lines)
 
 
@@ -390,16 +430,37 @@ func _find_named(target_name: String) -> Node:
 	return find_child(target_name, true, false)
 
 
+func _should_stack_layout() -> bool:
+	return get_window().size.x < 1000
+
+
+func _on_window_size_changed() -> void:
+	if game == null or handoff_pending:
+		return
+	var should_stack: bool = _should_stack_layout()
+	if should_stack != narrow_layout_active:
+		_build_game()
+
+
 func _page() -> VBoxContainer:
+	var scroll := ScrollContainer.new()
+	scroll.name = "PageScroll"
+	scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	add_child(scroll)
+	var margin := MarginContainer.new()
+	margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	margin.add_theme_constant_override("margin_left", 36)
+	margin.add_theme_constant_override("margin_right", 36)
+	margin.add_theme_constant_override("margin_top", 26)
+	margin.add_theme_constant_override("margin_bottom", 26)
+	scroll.add_child(margin)
 	var root := VBoxContainer.new()
 	root.name = "Page"
-	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	root.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root.add_theme_constant_override("separation", 12)
-	root.offset_left = 36
-	root.offset_right = -36
-	root.offset_top = 26
-	root.offset_bottom = -26
-	add_child(root)
+	margin.add_child(root)
 	return root
 
 
@@ -443,10 +504,10 @@ func _button(caption: String, color: Color) -> Button:
 	return button
 
 
-func _brand_mark(size: float) -> TextureRect:
+func _brand_mark(mark_size: float) -> TextureRect:
 	var mark := TextureRect.new()
 	mark.texture = load("res://assets/brand/ticker_mark.svg")
-	mark.custom_minimum_size = Vector2(size, size)
+	mark.custom_minimum_size = Vector2(mark_size, mark_size)
 	mark.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	mark.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	mark.tooltip_text = "Black Monday market mark"
@@ -482,7 +543,7 @@ func _spacer(height: float) -> Control:
 
 
 func _money(cents: int) -> String:
-	return "$%d.%02d" % [int(cents / 100), abs(cents) % 100]
+	return "$%d.%02d" % [int(cents / 100.0), abs(cents) % 100]
 
 
 func _clear() -> void:

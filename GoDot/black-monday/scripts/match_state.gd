@@ -71,12 +71,16 @@ func roll_market_event(event: Dictionary = {}) -> Dictionary:
 
 
 func buy(player_index: int, asset: String, quantity: int) -> Dictionary:
+	if phase != "trading":
+		return {"ok": false, "message": "Trading is not open."}
 	if not _valid_player(player_index):
 		return {"ok": false, "message": "Invalid player."}
 	return MarketRules.buy_shares(players[player_index], prices, asset, quantity)
 
 
 func sell(player_index: int, asset: String, quantity: int) -> Dictionary:
+	if phase != "trading":
+		return {"ok": false, "message": "Trading is not open."}
 	if not _valid_player(player_index):
 		return {"ok": false, "message": "Invalid player."}
 	return MarketRules.sell_shares(players[player_index], prices, asset, quantity)
