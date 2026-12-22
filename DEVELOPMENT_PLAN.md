@@ -32,7 +32,7 @@ Make a modern, approachable version of the original *Black Monday* local multipl
 
 **Exit:** Scenarios covering each event, threshold, trade validation, phase transition, and tie handling agree with the approved rules.
 
-**Status:** Rules/state layer is in `GoDot/black-monday/scripts/market_rules.gd` and `match_state.gd`; the current phase flow is wired into the screen. Source-flow review confirms an opening trade window, then a market batch after every trade window (including the final one); the source increments the entered buy/sell setting by one. The Godot UI exposes the final total directly, defaulting to the source's 8 total windows. The prototype has not yet been launched or checked in Godot, so syntax and interactive behavior remain unverified.
+**Status:** Rules/state layer is in `GoDot/black-monday/scripts/market_rules.gd` and `match_state.gd`; the current phase flow is wired into the screen. Source-flow review confirms an opening trade window, then a market batch after every trade window (including the final one); the source increments the entered buy/sell setting by one. The Godot UI exposes the final total directly, defaulting to the source's 8 total windows. Added `GoDot/black-monday/tests/rules_scenarios.gd`, a dependency-free headless scenario runner. It currently passes 237 checks covering cent moves, invalid events, dividends, split/crash boundaries, trading limits, net worth, market/trade phases, final-market behavior, save/random-state restoration, malformed saves, and 100 deterministic seeded matches. A running Godot 4.8 review also confirmed setup, a whole-share purchase, player handoff, and market event resolution. Manually confirmed that a blank player name is rejected with a clear inline “Every player needs a name.” message.
 
 ## Stage 3 — UX and visual prototype
 
@@ -42,7 +42,7 @@ Make a modern, approachable version of the original *Black Monday* local multipl
 
 **Exit:** Players can explain current market prices, the latest event, whose turn it is, and how to trade without relying on a separate help document.
 
-**Status:** The scene includes setup, a market board with prices and active-player holdings, player trading, event history, standings, and a pass-device handoff between private trade turns. Original vector branding is in `GoDot/black-monday/assets/brand/ticker_mark.svg`. The screen has not been reviewed in a running Godot window.
+**Status:** The scene includes setup, a market board with prices and active-player holdings, player trading, recent event history, standings, a pass-device handoff between private trade turns, and a six-asset price history chart reconstructed from event history. Each asset line scales to its own observed range so fixed-cent moves remain visible; exact current prices appear beside the chart. Original vector branding is in `GoDot/black-monday/assets/brand/ticker_mark.svg`. The running Godot review confirmed the chart layout, live event-log updates, wrapped rules dialog, three-player setup refresh, blank-name rejection, and a complete short match through final standings. The auto-scaled chart showed both fixed-cent moves and exact prices. A stale setup control reference was fixed after the debugger exposed it. The latest automated suite passes 237 checks, including 100 deterministic seeded matches. Audio, animation, review at default match length, and responsive checks remain open.
 
 ## Stage 4 — Complete local game
 
@@ -52,7 +52,7 @@ Make a modern, approachable version of the original *Black Monday* local multipl
 
 **Exit:** A match can be started, played, saved, resumed, completed, and reviewed from final standings.
 
-**Status:** Added a versioned JSON save snapshot containing prices, players, portfolios, current phase and active player, roll/trade progress, event history, and random-generator state. The game screen has quick Save/Load controls, setup-screen resume, and an in-game rules dialog. Save/resume paths have not yet been exercised in a running build.
+**Status:** Added a versioned JSON save snapshot containing prices, players, portfolios, current phase and active player, roll/trade progress, event history, and random-generator state. The game screen has quick Save/Load controls, setup-screen resume, and an in-game rules dialog. Quick save/load were exercised in the running build and showed confirmation feedback. Scenario checks verify restoration of an in-progress market phase, event history, holdings, progress, and random generator state, and reject malformed saves including missing prices and invalid player/phase data. Manually saved a match at Player 2's trade turn, stopped and relaunched the running game, and confirmed Resume restored that turn. A short two-player, one-window game reached completion and displayed ranked final net worth. The default-length match has not been manually played through.
 
 ## Stage 5 — Art, audio, accessibility, and polish
 
@@ -62,7 +62,7 @@ Make a modern, approachable version of the original *Black Monday* local multipl
 
 **Exit:** All core information remains clear with sound off, reduced motion enabled, or color perception differences; animation does not obscure market state.
 
-**Status:** Began the art/UX pass with an original vector market mark and share counts visible beside prices. Audio, animation, display scaling, and a full accessibility pass remain open; source audio/video is not assumed reusable.
+**Status:** Responsive layout work is in `GoDot/black-monday/scripts/main.gd`: the market, trade controls, chart, and event history switch to a vertical stack below 1000 window pixels, and the page can scroll vertically in short viewports. The header wraps, and selected-asset state has a text marker as well as its color treatment. A 900×600 Godot runtime review confirmed the market and turn panels stack vertically and the full screen is reachable by scrolling. The first review revealed that canvas scaling made the root control's width unsuitable for this breakpoint; layout detection now reads the game window size and listens for window size changes. The temporary test dimensions were reverted and the project remains at 1280×800. Audio, animation, text scaling, reduced-motion controls, and a full accessibility pass remain open; source audio/video is not assumed reusable.
 
 ## Stage 6 — Validation and release
 
