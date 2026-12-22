@@ -3,6 +3,7 @@ extends Control
 const MatchStateType = preload("res://scripts/match_state.gd")
 const MarketChartType = preload("res://scripts/market_chart.gd")
 const SAVE_PATH: String = "user://black_monday_save.json"
+const SETTINGS_PATH: String = "user://black_monday_settings.cfg"
 
 const BG: Color = Color("101820")
 const PANEL: Color = Color("1b2932")
@@ -22,15 +23,24 @@ var setup_notice: Label
 var name_fields: Array[LineEdit] = []
 var selected_asset: String = "Gold"
 var trade_quantity: int = 1
+var trade_quantity_player: int = -1
 var notice: String = ""
 var rules_dialog: AcceptDialog
 var handoff_pending: bool = false
 var market_chart: MarketChart
 var narrow_layout_active: bool = false
+var large_text_enabled: bool = false
+var reduce_motion_enabled: bool = false
+var roll_animation_active: bool = false
+var roll_player_name: String = ""
 
 
 func _ready() -> void:
 	get_window().size_changed.connect(_on_window_size_changed)
+	var settings := ConfigFile.new()
+	if settings.load(SETTINGS_PATH) == OK:
+		large_text_enabled = bool(settings.get_value("accessibility", "large_text", false))
+		reduce_motion_enabled = bool(settings.get_value("accessibility", "reduce_motion", false))
 	rules_dialog = AcceptDialog.new()
 	rules_dialog.title = "HOW TO PLAY"
 	rules_dialog.dialog_text = "Each trading window lets every player buy or sell whole shares at current prices.\nAfter everyone trades, each player takes the configured number of market rolls.\n\nA market roll selects an asset, a fixed move of 5, 10, 15, 20, or 25 cents,\nand Up, Down, or Dividend. Dividends pay that amount per share when the asset\nis priced at $1.00 or more.\n\nAt $2.00 or above, shares double and the price resets to $1.00. At $0.00 or\nbelow, shares are lost and the price resets to $1.00. The final market batch\nhappens after the last trading window. Highest net worth wins."
@@ -55,6 +65,16 @@ func _build_setup() -> void:
 	brand_copy.add_child(title)
 	var subtitle := _label("THE MARKET MOVES. MAKE YOUR CALL.", 13, GOLD)
 	brand_copy.add_child(subtitle)
+	var accessibility_row := HBoxContainer.new()
+	accessibility_row.alignment = BoxContainer.ALIGNMENT_END
+	accessibility_row.add_theme_constant_override("separation", 8)
+	page.add_child(accessibility_row)
+	var text_size_button := _button(_text_size_caption(), PANEL_HI)
+	text_size_button.pressed.connect(_toggle_large_text)
+	accessibility_row.add_child(text_size_button)
+	var motion_button := _button(_motion_caption(), PANEL_HI)
+	motion_button.pressed.connect(_toggle_reduce_motion)
+	accessibility_row.add_child(motion_button)
 	page.add_child(_spacer(24))
 	var card := _card(page)
 	var settings := VBoxContainer.new()
@@ -97,6 +117,7 @@ func _refresh_name_fields(_value: float) -> void:
 		row.add_child(_label("PLAYER %d" % (index + 1), 12, MUTED))
 		var field := LineEdit.new()
 		field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		field.add_theme_font_size_override("font_size", roundi(16.0 * _text_scale()))
 		field.placeholder_text = "Name %d" % (index + 1)
 		field.text = previous[index] if index < previous.size() else "Player %d" % (index + 1)
 		row.add_child(field)
@@ -119,6 +140,10 @@ func _start_match() -> void:
 
 
 func _build_game() -> void:
+	if game != null and game.phase == "trading":
+		if trade_quantity_player != game.active_player:
+			trade_quantity = 1
+			trade_quantity_player = game.active_player
 	if handoff_pending:
 		_build_handoff()
 		return
@@ -133,6 +158,12 @@ func _build_game() -> void:
 	var phase_text := _label("", 14, GOLD)
 	phase_text.name = "PhaseText"
 	header.add_child(phase_text)
+	var text_size_button := _button(_text_size_caption(), PANEL_HI)
+	text_size_button.pressed.connect(_toggle_large_text)
+	header.add_child(text_size_button)
+	var motion_button := _button(_motion_caption(), PANEL_HI)
+	motion_button.pressed.connect(_toggle_reduce_motion)
+	header.add_child(motion_button)
 	var save_button := _button("SAVE", PANEL_HI)
 	save_button.pressed.connect(_save_match)
 	header.add_child(save_button)
@@ -165,11 +196,21 @@ func _build_game() -> void:
 	market_panel.add_child(market_content)
 	market_content.add_child(_label("MARKET BOARD", 12, MUTED))
 	for asset in MarketRules.ASSETS:
+		var asset_row := HBoxContainer.new()
+		asset_row.name = "AssetRow_" + asset
+		asset_row.add_theme_constant_override("separation", 8)
+		market_content.add_child(asset_row)
 		var asset_button := _button("", PANEL_HI)
 		asset_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		asset_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		asset_button.pressed.connect(_select_asset.bind(asset))
 		asset_button.name = "Asset_" + asset
-		market_content.add_child(asset_button)
+		asset_row.add_child(asset_button)
+		var movement_label := _label("", 16, TEXT)
+		movement_label.name = "Movement_" + asset
+		movement_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		movement_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		asset_row.add_child(movement_label)
 
 	var action_panel := _panel(columns)
 	action_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -180,6 +221,32 @@ func _build_game() -> void:
 	var turn_text := _label("", 23, TEXT)
 	turn_text.name = "TurnText"
 	action_content.add_child(turn_text)
+	var roll_title := _label("MARKET ROLL", 11, MUTED)
+	roll_title.name = "RollTitle"
+	action_content.add_child(roll_title)
+	var reel_row := HBoxContainer.new()
+	reel_row.name = "RollReels"
+	reel_row.add_theme_constant_override("separation", 8)
+	action_content.add_child(reel_row)
+	var reel_specs: Array[Dictionary] = [
+		{"name": "ReelCategory", "caption": "CATEGORY", "value": "—", "color": Color("50c9b0")},
+		{"name": "ReelAmount", "caption": "CENTS", "value": "—", "color": Color("f2bd55")},
+		{"name": "ReelAction", "caption": "ACTION", "value": "—", "color": Color("c38be8")}
+	]
+	for spec in reel_specs:
+		var reel := _panel(reel_row)
+		reel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var reel_content := VBoxContainer.new()
+		reel_content.add_theme_constant_override("separation", 3)
+		reel.add_child(reel_content)
+		var caption := _label(str(spec["caption"]), 10, MUTED)
+		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		reel_content.add_child(caption)
+		var value := _label(str(spec["value"]), 15, spec["color"])
+		value.name = str(spec["name"])
+		value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		value.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		reel_content.add_child(value)
 	var cash_text := _label("", 16, GREEN)
 	cash_text.name = "CashText"
 	action_content.add_child(cash_text)
@@ -239,6 +306,7 @@ func _build_game() -> void:
 	history_body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	history_content.add_child(history_body)
 	market_chart = MarketChartType.new()
+	market_chart.set_text_scale(_text_scale())
 	market_chart.name = "MarketChart"
 	market_chart.custom_minimum_size.y = 140
 	market_chart.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -250,15 +318,53 @@ func _build_game() -> void:
 	event_log_column.custom_minimum_size.y = 116 if narrow_layout else 0
 	event_log_column.add_theme_constant_override("separation", 4)
 	history_body.add_child(event_log_column)
-	event_log_column.add_child(_label("RECENT EVENTS", 10, MUTED))
+	var event_heading := HBoxContainer.new()
+	event_heading.add_theme_constant_override("separation", 8)
+	event_log_column.add_child(event_heading)
+	var recent_title := _label("RECENT EVENTS", 10, MUTED)
+	recent_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	event_heading.add_child(recent_title)
+	var full_history_button := _button("FULL HISTORY", PANEL_HI)
+	full_history_button.name = "FullHistoryButton"
+	full_history_button.custom_minimum_size.y = roundi(30.0 * _text_scale())
+	full_history_button.add_theme_font_size_override("font_size", roundi(11.0 * _text_scale()))
+	full_history_button.disabled = game.event_history.is_empty()
+	full_history_button.pressed.connect(_open_full_history)
+	event_heading.add_child(full_history_button)
 	var history_text := RichTextLabel.new()
 	history_text.name = "HistoryText"
 	history_text.bbcode_enabled = false
-	history_text.scroll_following = true
-	history_text.fit_content = false
+	history_text.scroll_following = false
+	history_text.scroll_active = false
+	history_text.fit_content = true
 	history_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	history_text.add_theme_font_size_override("normal_font_size", 11)
 	event_log_column.add_child(history_text)
+	var history_window := Window.new()
+	history_window.name = "FullHistoryWindow"
+	history_window.title = "BLACK MONDAY · FULL ROLL HISTORY"
+	history_window.size = Vector2i(680, 520)
+	history_window.min_size = Vector2i(440, 320)
+	history_window.close_requested.connect(func(): history_window.hide())
+	history_window.hide()
+	add_child(history_window)
+	var history_margin := MarginContainer.new()
+	history_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	for margin_name in ["margin_left", "margin_right", "margin_top", "margin_bottom"]:
+		history_margin.add_theme_constant_override(margin_name, 20)
+	history_window.add_child(history_margin)
+	var history_window_content := VBoxContainer.new()
+	history_window_content.add_theme_constant_override("separation", 10)
+	history_margin.add_child(history_window_content)
+	history_window_content.add_child(_label("ROLLS · NEWEST FIRST", 13, MUTED))
+	var full_history_text := RichTextLabel.new()
+	full_history_text.name = "FullHistoryText"
+	full_history_text.bbcode_enabled = false
+	full_history_text.fit_content = false
+	full_history_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	full_history_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	full_history_text.add_theme_font_size_override("normal_font_size", roundi(15.0 * _text_scale()))
+	history_window_content.add_child(full_history_text)
 	_update_game_view()
 
 
@@ -306,7 +412,14 @@ func _update_game_view() -> void:
 		return
 	var in_trade: bool = game.phase == "trading"
 	var in_market: bool = game.phase == "market"
-	if in_trade:
+	var show_roll_display: bool = in_market or roll_animation_active or not game.event_history.is_empty()
+	(_find_named("RollTitle") as Label).visible = show_roll_display
+	(_find_named("RollReels") as HBoxContainer).visible = show_roll_display
+	if roll_animation_active:
+		phase_text.text = "MARKET ROLL"
+		turn_text.text = "%s's roll" % roll_player_name
+		cash_text.text = ""
+	elif in_trade:
 		phase_text.text = "TRADING WINDOW %d / %d" % [game.trade_windows_completed + 1, game.trade_windows_total]
 		turn_text.text = "%s's turn" % game.players[game.active_player]["name"]
 		cash_text.text = "Cash: %s" % _money(int(game.players[game.active_player]["cash_cents"]))
@@ -318,17 +431,37 @@ func _update_game_view() -> void:
 		_money(int(game.prices[selected_asset])), int(game.players[game.active_player]["shares"].get(selected_asset, 0))]
 	for asset in MarketRules.ASSETS:
 		var asset_button := _find_named("Asset_" + asset) as Button
+		var movement_label := _find_named("Movement_" + asset) as Label
 		var price: int = int(game.prices[asset])
 		var held: int = int(game.players[game.active_player]["shares"].get(asset, 0))
 		var selection_marker: String = "▶ " if asset == selected_asset else "  "
+		var movement_text: String = ""
+		var movement_color: Color = TEXT
+		if not roll_animation_active and not game.event_history.is_empty():
+			var latest_event: Dictionary = game.event_history.back()
+			if str(latest_event.get("asset", "")) == asset:
+				var direction: String = str(latest_event.get("direction", ""))
+				var amount: int = int(latest_event.get("amount_cents", 0))
+				if direction == MarketRules.DIRECTION_UP:
+					movement_text = "UP +%d¢" % amount
+					movement_color = GREEN
+				elif direction == MarketRules.DIRECTION_DOWN:
+					movement_text = "DOWN −%d¢" % amount
+					movement_color = RED
+				elif direction == MarketRules.DIRECTION_DIVIDEND:
+					movement_text = "DIVIDEND %d¢" % amount
+					movement_color = GOLD
 		asset_button.text = "%s%s   %s   ·   %d shares" % [selection_marker, asset, _money(price), held]
-		asset_button.modulate = GOLD if asset == selected_asset else TEXT
+		asset_button.modulate = _asset_color(asset) if asset == selected_asset else TEXT
 		asset_button.tooltip_text = "Select %s; current price %s" % [asset, _money(price)]
+		movement_label.text = movement_text
+		movement_label.add_theme_color_override("font_color", movement_color)
 	buy_button.visible = in_trade
 	sell_button.visible = in_trade
 	end_turn.visible = in_trade
 	roll_button.visible = in_market
-	message.text = notice
+	roll_button.disabled = roll_animation_active
+	message.text = "" if roll_animation_active else notice
 	if game.phase == "complete":
 		message.text = "All market events are complete. Final net worth is shown below."
 	var standings_lines: PackedStringArray = []
@@ -338,15 +471,56 @@ func _update_game_view() -> void:
 	standings_text.text = "\n".join(standings_lines)
 	market_chart.set_event_history(game.event_history)
 	var history_lines: PackedStringArray = []
-	var first_visible_event: int = maxi(0, game.event_history.size() - 8)
-	for index in range(game.event_history.size() - 1, first_visible_event - 1, -1):
+	var visible_event_count: int = game.event_history.size() - (1 if roll_animation_active else 0)
+	var first_visible_event: int = maxi(0, visible_event_count - 4)
+	for index in range(visible_event_count - 1, first_visible_event - 1, -1):
 		history_lines.append(str(game.event_history[index]["message"]))
 	history_text.text = "\n".join(history_lines)
+	var full_history_text := _find_named("FullHistoryText") as RichTextLabel
+	if full_history_text != null:
+		full_history_text.text = _full_history_text()
+	var full_history_button := _find_named("FullHistoryButton") as Button
+	if full_history_button != null:
+		full_history_button.disabled = game.event_history.size() <= (1 if roll_animation_active else 0)
+
+
+func _open_full_history() -> void:
+	var history_window := _find_named("FullHistoryWindow") as Window
+	var full_history_text := _find_named("FullHistoryText") as RichTextLabel
+	if history_window == null or full_history_text == null:
+		return
+	full_history_text.text = _full_history_text()
+	history_window.popup_centered()
+
+
+func _full_history_text() -> String:
+	var lines: PackedStringArray = []
+	var visible_event_count: int = game.event_history.size() - (1 if roll_animation_active else 0)
+	for index in range(visible_event_count - 1, -1, -1):
+		lines.append("%d. %s" % [index + 1, str(game.event_history[index]["message"])])
+	return "\n".join(lines)
 
 
 func _select_asset(asset: String) -> void:
 	selected_asset = asset
 	_update_game_view()
+
+
+func _asset_color(asset: String) -> Color:
+	match asset:
+		"Gold":
+			return Color("f2bd55")
+		"Commodities":
+			return Color("50c9b0")
+		"Industry":
+			return Color("69a9ed")
+		"Real Estate":
+			return Color("c38be8")
+		"Transportation":
+			return Color("ed8f55")
+		"Petroleum":
+			return Color("84c66b")
+	return TEXT
 
 
 func _buy_selected() -> void:
@@ -371,11 +545,99 @@ func _finish_trade_turn() -> void:
 
 
 func _roll_market() -> void:
+	if roll_animation_active:
+		return
+	roll_player_name = str(game.players[game.active_player]["name"])
 	var result: Dictionary = game.roll_market_event()
 	notice = str(result.get("message", "Market event failed."))
-	if game.phase == "trading":
-		handoff_pending = true
+	if not bool(result.get("ok", false)):
+		_build_game()
+		return
+	roll_animation_active = true
 	_build_game()
+	var handoff_after_roll: bool = game.phase == "trading"
+	await _animate_roll_reels(result)
+	roll_animation_active = false
+	if handoff_after_roll:
+		handoff_pending = true
+		_build_handoff()
+		return
+	if not reduce_motion_enabled:
+		_animate_market_asset(str(result.get("asset", "")))
+	_update_game_view()
+
+
+func _animate_roll_reels(result: Dictionary) -> void:
+	var category_label := _find_named("ReelCategory") as Label
+	var amount_label := _find_named("ReelAmount") as Label
+	var action_label := _find_named("ReelAction") as Label
+	if category_label == null or amount_label == null or action_label == null:
+		return
+	var amount_options: Array[String] = []
+	for amount in MarketRules.PRICE_STEPS_CENTS:
+		amount_options.append("%d¢" % int(amount))
+	var action_options: Array[String] = ["UP", "DOWN", "DIVIDEND"]
+	var final_category: String = str(result["asset"])
+	var final_amount: String = "%d¢" % int(result["amount_cents"])
+	var final_action: String = str(result["direction"]).to_upper()
+	var outcome_color: Color = _market_action_color(final_action)
+	amount_label.add_theme_color_override("font_color", outcome_color)
+	if reduce_motion_enabled:
+		category_label.text = final_category
+		amount_label.text = final_amount
+		action_label.text = final_action
+		_set_reel_value_color(category_label, final_category, "category")
+		_set_reel_value_color(action_label, final_action, "action")
+		selected_asset = final_category
+		_update_game_view()
+		return
+	await _spin_roll_reel(category_label, MarketRules.ASSETS, final_category, "category")
+	selected_asset = final_category
+	_update_game_view()
+	await _spin_roll_reel(amount_label, amount_options, final_amount)
+	await _spin_roll_reel(action_label, action_options, final_action, "action")
+
+
+func _spin_roll_reel(reel: Label, options: Array, final_value: String, color_mode: String = "") -> void:
+	var delays: Array[float] = [0.035, 0.04, 0.045, 0.055, 0.07, 0.09, 0.12, 0.16, 0.21]
+	for delay in delays:
+		reel.text = str(options[randi_range(0, options.size() - 1)])
+		_set_reel_value_color(reel, reel.text, color_mode)
+		await get_tree().create_timer(delay).timeout
+	reel.text = final_value
+	_set_reel_value_color(reel, final_value, color_mode)
+	var tween := create_tween()
+	tween.tween_property(reel, "scale", Vector2(1.12, 1.12), 0.08).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tween.tween_property(reel, "scale", Vector2.ONE, 0.12).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+
+
+func _set_reel_value_color(reel: Label, value: String, color_mode: String) -> void:
+	if color_mode == "category":
+		reel.add_theme_color_override("font_color", _asset_color(value))
+	elif color_mode == "action":
+		reel.add_theme_color_override("font_color", _market_action_color(value))
+
+
+func _market_action_color(action: String) -> Color:
+	match action:
+		"UP":
+			return GREEN
+		"DOWN":
+			return RED
+		"DIVIDEND":
+			return GOLD
+	return TEXT
+
+
+func _animate_market_asset(asset: String) -> void:
+	var asset_button := _find_named("Asset_" + asset) as Button
+	if asset_button == null:
+		return
+	var animated_row: Control = asset_button.get_parent() as Control
+	animated_row.pivot_offset = animated_row.size * 0.5
+	var tween := create_tween()
+	tween.tween_property(animated_row, "scale", Vector2(1.045, 1.045), 0.12).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	tween.tween_property(animated_row, "scale", Vector2.ONE, 0.16).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 
 
 func _save_match() -> void:
@@ -434,6 +696,42 @@ func _should_stack_layout() -> bool:
 	return get_window().size.x < 1000
 
 
+func _text_scale() -> float:
+	return 1.2 if large_text_enabled else 1.0
+
+
+func _text_size_caption() -> String:
+	return "TEXT: LARGE" if large_text_enabled else "TEXT: NORMAL"
+
+
+func _motion_caption() -> String:
+	return "MOTION: REDUCED" if reduce_motion_enabled else "MOTION: NORMAL"
+
+
+func _toggle_large_text() -> void:
+	large_text_enabled = not large_text_enabled
+	var settings := ConfigFile.new()
+	settings.set_value("accessibility", "large_text", large_text_enabled)
+	settings.set_value("accessibility", "reduce_motion", reduce_motion_enabled)
+	settings.save(SETTINGS_PATH)
+	if game == null:
+		_build_setup()
+	else:
+		_build_game()
+
+
+func _toggle_reduce_motion() -> void:
+	reduce_motion_enabled = not reduce_motion_enabled
+	var settings := ConfigFile.new()
+	settings.set_value("accessibility", "large_text", large_text_enabled)
+	settings.set_value("accessibility", "reduce_motion", reduce_motion_enabled)
+	settings.save(SETTINGS_PATH)
+	if game == null:
+		_build_setup()
+	else:
+		_build_game()
+
+
 func _on_window_size_changed() -> void:
 	if game == null or handoff_pending:
 		return
@@ -487,6 +785,7 @@ func _spin_row(parent: Control, caption: String, minimum: int, maximum: int, ini
 	spin.max_value = maximum
 	spin.value = initial
 	spin.custom_minimum_size.x = 120
+	spin.add_theme_font_size_override("font_size", roundi(16.0 * _text_scale()))
 	row.add_child(spin)
 	parent.add_child(row)
 	return spin
@@ -495,7 +794,8 @@ func _spin_row(parent: Control, caption: String, minimum: int, maximum: int, ini
 func _button(caption: String, color: Color) -> Button:
 	var button := Button.new()
 	button.text = caption
-	button.custom_minimum_size.y = 42
+	button.custom_minimum_size.y = roundi(42.0 * _text_scale())
+	button.add_theme_font_size_override("font_size", roundi(16.0 * _text_scale()))
 	button.add_theme_color_override("font_color", TEXT)
 	button.add_theme_color_override("font_hover_color", TEXT)
 	button.add_theme_stylebox_override("normal", _style(PANEL_HI, 8))
@@ -517,7 +817,7 @@ func _brand_mark(mark_size: float) -> TextureRect:
 func _label(caption: String, font_size: int, color: Color) -> Label:
 	var label := Label.new()
 	label.text = caption
-	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_font_size_override("font_size", roundi(float(font_size) * _text_scale()))
 	label.add_theme_color_override("font_color", color)
 	return label
 
@@ -552,3 +852,4 @@ func _clear() -> void:
 			continue
 		remove_child(child)
 		child.queue_free()
+
