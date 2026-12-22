@@ -1,0 +1,11 @@
+# Godot editor and import cache
+GoDot/black-monday/.godot/
+
+# Exported builds
+GoDot/black-monday/build/
+GoDot/black-monday/export/
+
+# Local machine files
+.DS_Store
+Thumbs.db
+Desktop.ini
