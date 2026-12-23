@@ -33,7 +33,7 @@ The match opens with a trading window. Each player gets an individual buy/sell t
 
 ## Match end
 
-After the final market batch, calculate each player's net worth as cash plus current share value across the six assets, then rank by net worth descending.
+After the final market batch, calculate each player's net worth as cash plus current share value across the six assets, then rank by net worth descending. The source swaps players only when the earlier player's value is strictly lower; equal values retain their existing player order and are displayed at sequential places. There is no additional tie-break rule or shared-rank label.
 
 ## Presentation identity to preserve
 

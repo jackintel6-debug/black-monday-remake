@@ -25,4 +25,3 @@ Godot 4.8 is available and the project lives in `GoDot/black-monday`. Product di
 ## Rule scenario checks
 
 From `GoDot/black-monday`, run `godot --headless --path . --script res://tests/rules_scenarios.gd`. The current scenario runner passes 237 checks covering fixed-cent moves, dividends, split/crash thresholds, trade validation, standings, turn transitions, save restoration and malformed saves, plus 100 deterministic seeded matches.
-

@@ -2,6 +2,7 @@
 GoDot/black-monday/.godot/
 
 # Exported builds
+build/
 GoDot/black-monday/build/
 GoDot/black-monday/export/
 

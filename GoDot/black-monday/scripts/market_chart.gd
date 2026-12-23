@@ -10,6 +10,12 @@ const SERIES_COLORS: Array[Color] = [
 ]
 
 var event_history: Array[Dictionary] = []
+var text_scale: float = 1.0
+
+
+func set_text_scale(value: float) -> void:
+	text_scale = value
+	queue_redraw()
 
 
 func set_event_history(value: Array[Dictionary]) -> void:
@@ -35,7 +41,7 @@ func _draw() -> void:
 		var center_y: float = row_top + row_height * 0.5
 		var label_y: float = center_y + 4.0
 		var color: Color = SERIES_COLORS[index]
-		draw_string(font, Vector2(2.0, label_y), asset, HORIZONTAL_ALIGNMENT_LEFT, left - 10.0, 12, color)
+		draw_string(font, Vector2(2.0, label_y), asset, HORIZONTAL_ALIGNMENT_LEFT, left - 10.0, roundi(12.0 * text_scale), color)
 		var prices: Array[float] = []
 		var minimum_price: float = INF
 		var maximum_price: float = -INF
@@ -64,10 +70,10 @@ func _draw() -> void:
 		elif points.size() == 1:
 			draw_circle(points[0], 3.0, color)
 		var current_price: int = int(snapshots[point_count - 1][asset])
-		draw_string(font, Vector2(right + 10.0, label_y), _money(current_price), HORIZONTAL_ALIGNMENT_LEFT, 84.0, 12, TEXT_COLOR)
+		draw_string(font, Vector2(right + 10.0, label_y), _money(current_price), HORIZONTAL_ALIGNMENT_LEFT, 84.0, roundi(12.0 * text_scale), TEXT_COLOR)
 	if point_count > 1:
-		draw_string(font, Vector2(left, height - 1.0), "START", HORIZONTAL_ALIGNMENT_LEFT, 50.0, 10, MUTED_COLOR)
-		draw_string(font, Vector2(right, height - 1.0), "LATEST", HORIZONTAL_ALIGNMENT_RIGHT, 60.0, 10, MUTED_COLOR)
+		draw_string(font, Vector2(left, height - 1.0), "START", HORIZONTAL_ALIGNMENT_LEFT, 50.0, roundi(10.0 * text_scale), MUTED_COLOR)
+		draw_string(font, Vector2(right, height - 1.0), "LATEST", HORIZONTAL_ALIGNMENT_RIGHT, 60.0, roundi(10.0 * text_scale), MUTED_COLOR)
 
 
 func _build_snapshots() -> Array[Dictionary]:

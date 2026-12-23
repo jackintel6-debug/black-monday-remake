@@ -33,6 +33,15 @@ var large_text_enabled: bool = false
 var reduce_motion_enabled: bool = false
 var roll_animation_active: bool = false
 var roll_player_name: String = ""
+var sound_enabled: bool = true
+var sound_volume: float = 0.5
+var sfx_player: AudioStreamPlayer
+var roll_sfx_player: AudioStreamPlayer
+var audio_dialog: AcceptDialog
+var audio_enabled_check: CheckButton
+var volume_slider: HSlider
+var volume_value_label: Label
+var preview_sfx_buttons: Array[Button] = []
 
 
 func _ready() -> void:
@@ -41,16 +50,27 @@ func _ready() -> void:
 	if settings.load(SETTINGS_PATH) == OK:
 		large_text_enabled = bool(settings.get_value("accessibility", "large_text", false))
 		reduce_motion_enabled = bool(settings.get_value("accessibility", "reduce_motion", false))
+		sound_enabled = bool(settings.get_value("audio", "enabled", true))
+		sound_volume = float(settings.get_value("audio", "volume", 0.5))
 	rules_dialog = AcceptDialog.new()
 	rules_dialog.title = "HOW TO PLAY"
-	rules_dialog.dialog_text = "Each trading window lets every player buy or sell whole shares at current prices.\nAfter everyone trades, each player takes the configured number of market rolls.\n\nA market roll selects an asset, a fixed move of 5, 10, 15, 20, or 25 cents,\nand Up, Down, or Dividend. Dividends pay that amount per share when the asset\nis priced at $1.00 or more.\n\nAt $2.00 or above, shares double and the price resets to $1.00. At $0.00 or\nbelow, shares are lost and the price resets to $1.00. The final market batch\nhappens after the last trading window. Highest net worth wins."
+	rules_dialog.dialog_text = "THE AIM\nFinish with the highest net worth: your cash plus the value of your shares.\n\nTRADE\nPlayers take turns buying or selling whole shares at the prices shown. Select a\ncategory, set the share amount, then choose BUY or SELL. Pass the screen when\nprompted. Trading ends when every player has taken a turn.\n\nWATCH THE MARKET\nAfter each trading window, every player takes the configured number of market\nrolls. A roll chooses a category, a move of 5, 10, 15, 20, or 25 cents, and Up,\nDown, or Dividend. Up and Down change the price by that many cents per share.\nA Dividend pays that many cents for each share held if the category is priced\nat $1.00 or more.\n\nSPLITS AND CRASHES\nWhen an Up or Down move reaches $2.00, shares in that category double and its\nprice resets to $1.00. When a Down move takes the price to $0.00 or less, those\nshares are lost and the price resets to $1.00. The final market batch happens\nafter the last trading window; then the game ranks players by net worth."
+	rules_dialog.min_size = Vector2i(560, 390)
 	add_child(rules_dialog)
+	sfx_player = AudioStreamPlayer.new()
+	sfx_player.name = "SfxPlayer"
+	add_child(sfx_player)
+	roll_sfx_player = AudioStreamPlayer.new()
+	roll_sfx_player.name = "RollSfxPlayer"
+	add_child(roll_sfx_player)
+	_build_audio_dialog()
 	_build_setup()
 
 
 func _build_setup() -> void:
 	game = null
 	handoff_pending = false
+	notice = ""
 	_clear()
 	var page := _page()
 	var brand_row := HBoxContainer.new()
@@ -75,6 +95,13 @@ func _build_setup() -> void:
 	var motion_button := _button(_motion_caption(), PANEL_HI)
 	motion_button.pressed.connect(_toggle_reduce_motion)
 	accessibility_row.add_child(motion_button)
+	var sound_button := _button(_sound_caption(), PANEL_HI)
+	sound_button.name = "SoundToggle"
+	sound_button.pressed.connect(_toggle_sound)
+	accessibility_row.add_child(sound_button)
+	var audio_settings_button := _button("AUDIO", PANEL_HI)
+	audio_settings_button.pressed.connect(_open_audio_dialog)
+	accessibility_row.add_child(audio_settings_button)
 	page.add_child(_spacer(24))
 	var card := _card(page)
 	var settings := VBoxContainer.new()
@@ -97,6 +124,9 @@ func _build_setup() -> void:
 	var start_button := _button("START MATCH", GREEN)
 	start_button.pressed.connect(_start_match)
 	page.add_child(start_button)
+	var how_to_play_button := _button("HOW TO PLAY", PANEL_HI)
+	how_to_play_button.pressed.connect(func(): rules_dialog.popup_centered())
+	page.add_child(how_to_play_button)
 	if FileAccess.file_exists(SAVE_PATH):
 		var resume_button := _button("RESUME SAVED MATCH", PANEL_HI)
 		resume_button.pressed.connect(_load_match)
@@ -164,6 +194,13 @@ func _build_game() -> void:
 	var motion_button := _button(_motion_caption(), PANEL_HI)
 	motion_button.pressed.connect(_toggle_reduce_motion)
 	header.add_child(motion_button)
+	var sound_button := _button(_sound_caption(), PANEL_HI)
+	sound_button.name = "SoundToggle"
+	sound_button.pressed.connect(_toggle_sound)
+	header.add_child(sound_button)
+	var audio_settings_button := _button("AUDIO", PANEL_HI)
+	audio_settings_button.pressed.connect(_open_audio_dialog)
+	header.add_child(audio_settings_button)
 	var save_button := _button("SAVE", PANEL_HI)
 	save_button.pressed.connect(_save_match)
 	header.add_child(save_button)
@@ -229,13 +266,14 @@ func _build_game() -> void:
 	reel_row.add_theme_constant_override("separation", 8)
 	action_content.add_child(reel_row)
 	var reel_specs: Array[Dictionary] = [
-		{"name": "ReelCategory", "caption": "CATEGORY", "value": "—", "color": Color("50c9b0")},
-		{"name": "ReelAmount", "caption": "CENTS", "value": "—", "color": Color("f2bd55")},
-		{"name": "ReelAction", "caption": "ACTION", "value": "—", "color": Color("c38be8")}
+		{"name": "ReelCategory", "caption": "CATEGORY", "value": "—", "color": Color("50c9b0"), "width_ratio": 1.6},
+		{"name": "ReelAmount", "caption": "CENTS", "value": "—", "color": Color("f2bd55"), "width_ratio": 1.0},
+		{"name": "ReelAction", "caption": "ACTION", "value": "—", "color": Color("c38be8"), "width_ratio": 1.35}
 	]
 	for spec in reel_specs:
 		var reel := _panel(reel_row)
 		reel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		reel.size_flags_stretch_ratio = float(spec["width_ratio"])
 		var reel_content := VBoxContainer.new()
 		reel_content.add_theme_constant_override("separation", 3)
 		reel.add_child(reel_content)
@@ -338,7 +376,7 @@ func _build_game() -> void:
 	history_text.scroll_active = false
 	history_text.fit_content = true
 	history_text.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	history_text.add_theme_font_size_override("normal_font_size", 11)
+	history_text.add_theme_font_size_override("normal_font_size", roundi(11.0 * _text_scale()))
 	event_log_column.add_child(history_text)
 	var history_window := Window.new()
 	history_window.name = "FullHistoryWindow"
@@ -526,12 +564,16 @@ func _asset_color(asset: String) -> Color:
 func _buy_selected() -> void:
 	var result: Dictionary = game.buy(game.active_player, selected_asset, trade_quantity)
 	notice = "Bought %d %s share(s)." % [trade_quantity, selected_asset] if result.get("ok", false) else str(result.get("message", "Purchase failed."))
+	if bool(result.get("ok", false)):
+		_play_sfx("buy")
 	_update_game_view()
 
 
 func _sell_selected() -> void:
 	var result: Dictionary = game.sell(game.active_player, selected_asset, trade_quantity)
 	notice = "Sold %d %s share(s)." % [trade_quantity, selected_asset] if result.get("ok", false) else str(result.get("message", "Sale failed."))
+	if bool(result.get("ok", false)):
+		_play_sfx("sell")
 	_update_game_view()
 
 
@@ -556,7 +598,12 @@ func _roll_market() -> void:
 	roll_animation_active = true
 	_build_game()
 	var handoff_after_roll: bool = game.phase == "trading"
+	if not reduce_motion_enabled:
+		_start_roll_sfx()
 	await _animate_roll_reels(result)
+	if not reduce_motion_enabled:
+		_stop_roll_sfx()
+	_play_sfx("market")
 	roll_animation_active = false
 	if handoff_after_roll:
 		handoff_pending = true
@@ -680,11 +727,12 @@ func _load_match() -> void:
 
 
 func _show_load_error(message: String) -> void:
-	notice = message
 	if game == null:
 		_build_setup()
+		notice = message
 		setup_notice.text = notice
 	else:
+		notice = message
 		_update_game_view()
 
 
@@ -710,10 +758,7 @@ func _motion_caption() -> String:
 
 func _toggle_large_text() -> void:
 	large_text_enabled = not large_text_enabled
-	var settings := ConfigFile.new()
-	settings.set_value("accessibility", "large_text", large_text_enabled)
-	settings.set_value("accessibility", "reduce_motion", reduce_motion_enabled)
-	settings.save(SETTINGS_PATH)
+	_save_audio_settings()
 	if game == null:
 		_build_setup()
 	else:
@@ -722,14 +767,225 @@ func _toggle_large_text() -> void:
 
 func _toggle_reduce_motion() -> void:
 	reduce_motion_enabled = not reduce_motion_enabled
-	var settings := ConfigFile.new()
-	settings.set_value("accessibility", "large_text", large_text_enabled)
-	settings.set_value("accessibility", "reduce_motion", reduce_motion_enabled)
-	settings.save(SETTINGS_PATH)
+	_save_audio_settings()
 	if game == null:
 		_build_setup()
 	else:
 		_build_game()
+
+
+func _build_audio_dialog() -> void:
+	audio_dialog = AcceptDialog.new()
+	audio_dialog.title = "SOUND SETTINGS"
+	audio_dialog.dialog_text = ""
+	audio_dialog.min_size = Vector2i(460, 260)
+	add_child(audio_dialog)
+	var content := VBoxContainer.new()
+	content.add_theme_constant_override("separation", 12)
+	audio_dialog.add_child(content)
+	audio_enabled_check = CheckButton.new()
+	audio_enabled_check.text = "Sound effects"
+	audio_enabled_check.button_pressed = sound_enabled
+	audio_enabled_check.toggled.connect(_on_audio_enabled_toggled)
+	content.add_child(audio_enabled_check)
+	var volume_row := HBoxContainer.new()
+	volume_row.add_theme_constant_override("separation", 10)
+	content.add_child(volume_row)
+	volume_row.add_child(_label("Volume", 14, TEXT))
+	volume_slider = HSlider.new()
+	volume_slider.min_value = 0.0
+	volume_slider.max_value = 1.0
+	volume_slider.step = 0.05
+	volume_slider.value = sound_volume
+	volume_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	volume_slider.editable = sound_enabled
+	volume_slider.value_changed.connect(_on_audio_volume_changed)
+	volume_row.add_child(volume_slider)
+	volume_value_label = _label("%d%%" % roundi(sound_volume * 100.0), 13, MUTED)
+	volume_value_label.custom_minimum_size.x = 42
+	volume_value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	volume_row.add_child(volume_value_label)
+	var preview_row := HBoxContainer.new()
+	preview_row.add_theme_constant_override("separation", 8)
+	content.add_child(preview_row)
+	var preview_label := _label("Preview", 14, TEXT)
+	preview_label.custom_minimum_size.x = 62
+	preview_row.add_child(preview_label)
+	preview_sfx_buttons.clear()
+	for cue in ["buy", "sell", "market", "roll"]:
+		var preview_button := _button(str(cue).to_upper(), PANEL_HI)
+		preview_button.disabled = not sound_enabled
+		preview_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if cue == "roll":
+			preview_button.pressed.connect(_preview_roll_sfx)
+		else:
+			preview_button.pressed.connect(_play_sfx.bind(str(cue)))
+		preview_row.add_child(preview_button)
+		preview_sfx_buttons.append(preview_button)
+
+
+func _open_audio_dialog() -> void:
+	audio_enabled_check.button_pressed = sound_enabled
+	volume_slider.value = sound_volume
+	volume_slider.editable = sound_enabled
+	volume_value_label.text = "%d%%" % roundi(sound_volume * 100.0)
+	audio_dialog.popup_centered()
+
+
+func _on_audio_enabled_toggled(enabled: bool) -> void:
+	sound_enabled = enabled
+	_sync_roll_sfx()
+	volume_slider.editable = sound_enabled
+	for preview_button in preview_sfx_buttons:
+		preview_button.disabled = not sound_enabled
+	_save_audio_settings()
+	_refresh_sound_toggle()
+
+
+func _on_audio_volume_changed(value: float) -> void:
+	sound_volume = value
+	volume_value_label.text = "%d%%" % roundi(sound_volume * 100.0)
+	_save_audio_settings()
+
+
+func _save_audio_settings() -> void:
+	var settings := ConfigFile.new()
+	settings.set_value("accessibility", "large_text", large_text_enabled)
+	settings.set_value("accessibility", "reduce_motion", reduce_motion_enabled)
+	settings.set_value("audio", "enabled", sound_enabled)
+	settings.set_value("audio", "volume", sound_volume)
+	settings.save(SETTINGS_PATH)
+
+
+func _toggle_sound() -> void:
+	sound_enabled = not sound_enabled
+	_sync_roll_sfx()
+	_save_audio_settings()
+	_refresh_sound_toggle()
+	for preview_button in preview_sfx_buttons:
+		preview_button.disabled = not sound_enabled
+	if audio_enabled_check != null:
+		audio_enabled_check.button_pressed = sound_enabled
+	if volume_slider != null:
+		volume_slider.editable = sound_enabled
+
+
+func _refresh_sound_toggle() -> void:
+	var sound_button := _find_named("SoundToggle") as Button
+	if sound_button != null:
+		sound_button.text = _sound_caption()
+
+
+func _sync_roll_sfx() -> void:
+	if sound_enabled and roll_animation_active and not reduce_motion_enabled:
+		_start_roll_sfx()
+	else:
+		_stop_roll_sfx()
+
+
+func _sound_caption() -> String:
+	return "SOUND: ON" if sound_enabled else "SOUND: OFF"
+
+
+func _play_sfx(cue: String) -> void:
+	if not sound_enabled:
+		return
+	var start_frequency: float = 660.0
+	var end_frequency: float = 720.0
+	var duration: float = 0.085
+	match cue:
+		"buy":
+			start_frequency = 740.0
+			end_frequency = 880.0
+		"sell":
+			start_frequency = 440.0
+			end_frequency = 330.0
+		"market":
+			start_frequency = 520.0
+			end_frequency = 920.0
+			duration = 0.13
+	sfx_player.stop()
+	sfx_player.volume_db = linear_to_db(maxf(sound_volume, 0.001))
+	sfx_player.stream = _make_tone(start_frequency, end_frequency, duration)
+	sfx_player.play()
+
+
+func _preview_roll_sfx() -> void:
+	_start_roll_sfx()
+	await get_tree().create_timer(1.2).timeout
+	_stop_roll_sfx()
+
+
+func _start_roll_sfx() -> void:
+	if not sound_enabled or roll_sfx_player.playing:
+		return
+	roll_sfx_player.volume_db = linear_to_db(maxf(sound_volume, 0.001))
+	roll_sfx_player.stream = _make_roll_loop()
+	roll_sfx_player.play()
+
+
+func _stop_roll_sfx() -> void:
+	if roll_sfx_player != null:
+		roll_sfx_player.stop()
+
+
+func _make_roll_loop() -> AudioStreamWAV:
+	var sample_rate: int = 22050
+	var frame_count: int = 9261
+	var pcm := PackedByteArray()
+	pcm.resize(frame_count * 2)
+	var click_frames: Array[int] = [440, 2315, 4740, 6720, 8260]
+	var click_pitches: Array[float] = [760.0, 920.0, 680.0, 850.0, 720.0]
+	var click_levels: Array[float] = [0.72, 0.48, 0.62, 0.42, 0.3]
+	for frame in range(frame_count):
+		var sample_value: float = 0.0
+		for click_index in range(click_frames.size()):
+			var age: int = frame - click_frames[click_index]
+			if age < 0:
+				continue
+			var click_time: float = float(age) / float(sample_rate)
+			if click_time > 0.045:
+				continue
+			var decay: float = exp(-click_time * 92.0)
+			var pitch: float = click_pitches[click_index]
+			var body: float = sin(TAU * pitch * click_time) * decay
+			var wooden_tone: float = sin(TAU * pitch * 1.83 * click_time) * decay * 0.28
+			sample_value += (body + wooden_tone) * click_levels[click_index]
+		var bed_envelope: float = sin(PI * float(frame) / float(frame_count))
+		var soft_rumble: float = sin(TAU * 115.0 * float(frame) / float(sample_rate)) * bed_envelope * 0.025
+		var sample: int = roundi((sample_value * 0.24 + soft_rumble) * 32767.0)
+		pcm.encode_s16(frame * 2, clampi(sample, -32768, 32767))
+	var stream := AudioStreamWAV.new()
+	stream.format = AudioStreamWAV.FORMAT_16_BITS
+	stream.mix_rate = sample_rate
+	stream.stereo = false
+	stream.data = pcm
+	stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	stream.loop_begin = 0
+	stream.loop_end = frame_count
+	return stream
+
+
+func _make_tone(start_frequency: float, end_frequency: float, duration: float) -> AudioStreamWAV:
+	var sample_rate: int = 22050
+	var frame_count: int = roundi(float(sample_rate) * duration)
+	var pcm := PackedByteArray()
+	pcm.resize(frame_count * 2)
+	var phase: float = 0.0
+	for frame in range(frame_count):
+		var progress: float = float(frame) / float(frame_count)
+		var frequency: float = lerpf(start_frequency, end_frequency, progress)
+		phase += TAU * frequency / float(sample_rate)
+		var attack: float = minf(1.0, float(frame) / 260.0)
+		var release: float = minf(1.0, float(frame_count - frame) / 900.0)
+		var sample: int = roundi(sin(phase) * attack * release * 6500.0)
+		pcm.encode_s16(frame * 2, clampi(sample, -32768, 32767))
+	var stream := AudioStreamWAV.new()
+	stream.format = AudioStreamWAV.FORMAT_16_BITS
+	stream.mix_rate = sample_rate
+	stream.stereo = false
+	stream.data = pcm
+	return stream
 
 
 func _on_window_size_changed() -> void:
@@ -848,8 +1104,7 @@ func _money(cents: int) -> String:
 
 func _clear() -> void:
 	for child in get_children():
-		if child == rules_dialog:
+		if child == rules_dialog or child == audio_dialog or child == sfx_player or child == roll_sfx_player:
 			continue
 		remove_child(child)
 		child.queue_free()
-
